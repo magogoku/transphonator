@@ -1,0 +1,9 @@
+target/
+.idea/
+*.iml
+*.log
+*.exe
+
+jre/
+javafx/
+scrcpy/
