@@ -51,6 +51,8 @@ public class MainApp extends Application {
     private static final String PREF_DISABLED_BUTTONS = "disabled_buttons";
     private static final String PREF_CUSTOM_BUTTONS = "custom_buttons";
     private static final String PREF_SETTINGS_ON_SIDEBAR = "settings_on_sidebar";
+    private static final String PREF_FRAME_ENABLED = "frame_enabled";
+    private static final String PREF_SELECTED_FRAME = "selected_frame";
 
     private static final String DARK_BG = "#1a1a2e";
     private static final String ACCENT = "#0f3460";
@@ -87,6 +89,9 @@ public class MainApp extends Application {
     private boolean showHwButtons = true;
     private boolean stayAwake = true;
     private boolean settingsOnSidebar = true;
+    private boolean frameEnabled = false;
+    private String selectedFrameId = "default";
+    private boolean landscapeMode = false;
     private double actualDeviceWidth = 1080;
     private double actualDeviceHeight = 2392;
     private final Preferences prefs = Preferences.userNodeForPackage(MainApp.class);
@@ -148,6 +153,7 @@ public class MainApp extends Application {
         hwButtons.add(new HwButton("back", "Назад", "◀", 4, true));
         hwButtons.add(new HwButton("home", "Домой", "●", 3, true));
         hwButtons.add(new HwButton("recent", "Недавние", "■", 187, true));
+        hwButtons.add(new HwButton("rotate", "Повернуть экран", "↻", -1, true));
 
         String custom = prefs.get(PREF_CUSTOM_BUTTONS, "");
         if (!custom.isBlank()) {
@@ -211,15 +217,16 @@ public class MainApp extends Application {
 
     private static final List<PhoneFrame> ALL_FRAMES = new ArrayList<>();
     static {
-        ALL_FRAMES.add(new PhoneFrame("default", "Default (Nothing A059)", "/phone_frame.png",
+        ALL_FRAMES.add(new PhoneFrame("nothing_3a", "Nothing Phone 3a", "/phone_frame.png",
                 493, 1020, 22, 12, 450, 996, 50));
     }
 
     private static final Map<String, String> DEVICE_TO_FRAME = new HashMap<>();
-    static { DEVICE_TO_FRAME.put("A059", "default"); }
+    static { DEVICE_TO_FRAME.put("A059", "nothing_3a"); }
 
     private PhoneFrame findFrameForDevice() {
-        if (selectedDevice == null) return getFrameById("default");
+        if (!frameEnabled) return null;
+        if (selectedDevice == null) return getFrameById(selectedFrameId);
         String model = AdbManager.executeAdb(adbPath, selectedDevice, "shell", "getprop", "ro.product.model");
         if (model != null) {
             model = model.trim();
@@ -230,7 +237,7 @@ public class MainApp extends Application {
                 if (model.contains(entry.getKey())) { PhoneFrame f = getFrameById(entry.getValue()); if (f != null) return f; }
             }
         }
-        return getFrameById("default");
+        return getFrameById(selectedFrameId);
     }
 
     private static PhoneFrame getFrameById(String id) {
@@ -283,7 +290,7 @@ public class MainApp extends Application {
         log("Using scrcpy: " + scrcpyPath);
         log("Using adb: " + adbPath);
 
-        activeFrame = getFrameById("default");
+        activeFrame = frameEnabled ? getFrameById(selectedFrameId) : null;
         showWelcomeScreen();
         stage.setOnCloseRequest(this::handleClose);
     }
@@ -300,7 +307,6 @@ public class MainApp extends Application {
         return "C:\\Users\\Maxim\\Desktop\\Projects\\scrcpy-win64-v3.3.4\\" + exeName;
     }
 
-
     private void loadPrefs() {
         soundEnabled = prefs.getBoolean(PREF_SOUND_ENABLED, true);
         alwaysOnTop = prefs.getBoolean(PREF_ALWAYS_ON_TOP, false);
@@ -308,10 +314,13 @@ public class MainApp extends Application {
         showHwButtons = prefs.getBoolean(PREF_SHOW_BUTTONS, true);
         stayAwake = prefs.getBoolean(PREF_STAY_AWAKE, true);
         settingsOnSidebar = prefs.getBoolean(PREF_SETTINGS_ON_SIDEBAR, true);
+        frameEnabled = prefs.getBoolean(PREF_FRAME_ENABLED, false);
+        selectedFrameId = prefs.get(PREF_SELECTED_FRAME, "nothing_3a");
         scrcpyPath = prefs.get(PREF_SCRCPY_PATH, "");
         adbPath = prefs.get(PREF_ADB_PATH, "");
         scaleIndex = prefs.getInt(PREF_SCREEN_SCALE, 1);
         if (scaleIndex < 0 || scaleIndex >= SCALE_VALUES.length) scaleIndex = 1;
+        landscapeMode = prefs.getBoolean("landscape_mode", false);
     }
 
     private void savePrefs() {
@@ -321,12 +330,16 @@ public class MainApp extends Application {
         prefs.putBoolean(PREF_SHOW_BUTTONS, showHwButtons);
         prefs.putBoolean(PREF_STAY_AWAKE, stayAwake);
         prefs.putBoolean(PREF_SETTINGS_ON_SIDEBAR, settingsOnSidebar);
+        prefs.putBoolean(PREF_FRAME_ENABLED, frameEnabled);
+        prefs.put(PREF_SELECTED_FRAME, selectedFrameId);
         prefs.put(PREF_SCRCPY_PATH, scrcpyPath);
         prefs.put(PREF_ADB_PATH, adbPath);
         prefs.putInt(PREF_SCREEN_SCALE, scaleIndex);
+        prefs.putBoolean("landscape_mode", landscapeMode);
         if (selectedDevice != null) prefs.put(PREF_SELECTED_DEVICE, selectedDevice);
         saveHwButtonPrefs();
     }
+
 
     private double getScreenScale() { return SCALE_VALUES[scaleIndex]; }
 
@@ -534,11 +547,11 @@ public class MainApp extends Application {
             Platform.runLater(() -> {
                 activeFrame = frame;
                 buildUI();
-                // Запускаем scrcpy и ждём HWND
                 launchScrcpyWithLoading();
             });
         }).start();
     }
+
 
     private void launchScrcpyWithLoading() {
         killScrcpySync();
@@ -592,7 +605,6 @@ public class MainApp extends Application {
                         final WinDef.RECT rect = new WinDef.RECT();
                         final int[] lastW = {0};
                         final int[] lastH = {0};
-                        final int maxStabilizeChecks = 20;
 
                         stabilizeTimeline.getKeyFrames().add(new KeyFrame(Duration.millis(300), ev -> {
                             if (scrcpyHwnd == null || !User32.INSTANCE.IsWindow(scrcpyHwnd)) {
@@ -669,8 +681,6 @@ public class MainApp extends Application {
         attemptRunner.run();
     }
 
-
-
     private void showRetryDialog() {
         Stage dialog = new Stage();
         dialog.initModality(Modality.APPLICATION_MODAL);
@@ -734,6 +744,22 @@ public class MainApp extends Application {
         root.setStyle("-fx-background-color: " + DARK_BG + "; -fx-background-radius: 14;");
         root.setOnMousePressed(ev -> { mouseXOffset = ev.getScreenX() - dialog.getX(); mouseYOffset = ev.getScreenY() - dialog.getY(); });
         root.setOnMouseDragged(ev -> { dialog.setX(ev.getScreenX() - mouseXOffset); dialog.setY(ev.getScreenY() - mouseYOffset); });
+
+        // --- Top bar with close X button ---
+        HBox topBar = new HBox();
+        topBar.setAlignment(Pos.CENTER_RIGHT);
+        topBar.setPrefHeight(24);
+        topBar.setMinHeight(24);
+        topBar.setMaxHeight(24);
+        topBar.setStyle("-fx-background-color: transparent;");
+        Region topDrag = new Region();
+        HBox.setHgrow(topDrag, Priority.ALWAYS);
+        topBar.setOnMousePressed(ev -> { mouseXOffset = ev.getScreenX() - dialog.getX(); mouseYOffset = ev.getScreenY() - dialog.getY(); });
+        topBar.setOnMouseDragged(ev -> { dialog.setX(ev.getScreenX() - mouseXOffset); dialog.setY(ev.getScreenY() - mouseYOffset); });
+        Button topCloseX = new Button("✕");
+        topCloseX.setStyle("-fx-background-color: transparent; -fx-text-fill: " + TEXT_SECONDARY + "; -fx-font-size: 15; -fx-cursor: hand;");
+        topCloseX.setOnAction(e -> dialog.close());
+        topBar.getChildren().addAll(topDrag, topCloseX);
 
         Label titleLbl = new Label("📶  WiFi подключение");
         titleLbl.setFont(Font.font("Segoe UI", FontWeight.BOLD, 18));
@@ -823,21 +849,28 @@ public class MainApp extends Application {
             connectBtn.setDisable(true);
             connectStatus.setText("⏳ Подключение...");
             connectStatus.setTextFill(Color.web(TEXT_SECONDARY));
+            final String connectAddrFinal = addr;
             new Thread(() -> {
-                String checkResult = AdbManager.connectDevice(adbPath, addr);
+                String checkResult = AdbManager.connectDevice(adbPath, connectAddrFinal);
                 log("Connect attempt: " + checkResult);
                 String result = checkResult;
                 if (checkResult.toLowerCase().contains("already connected")) {
-                    result = "connected to " + addr;
+                    result = "connected to " + connectAddrFinal;
                     log("Already connected — treating as success");
                 }
                 final String finalResult = result;
                 Platform.runLater(() -> {
                     connectBtn.setDisable(false);
                     if (finalResult.toLowerCase().contains("connected")) {
-                        connectStatus.setText("✅ Подключено! Закройте это окно и выберите устройство.");
+                        connectStatus.setText("✅ Подключено! Автоподключение...");
                         connectStatus.setTextFill(Color.LIMEGREEN);
                         if (onDone != null) onDone.run();
+                        // Auto-connect: close dialog and connect to device
+                        if (devicePollTimeline != null) devicePollTimeline.stop();
+                        selectedDevice = connectAddrFinal;
+                        savePrefs();
+                        dialog.close();
+                        connectToDevice();
                     } else {
                         connectStatus.setText("❌ " + finalResult + "\n💡 Отключите VPN. Убедитесь в одной WiFi-сети.");
                         connectStatus.setTextFill(Color.web(ACCENT_LIGHT));
@@ -850,7 +883,7 @@ public class MainApp extends Application {
         closeBtn.setOnAction(e -> dialog.close());
 
         root.getChildren().addAll(
-                titleLbl, instructions, new Separator() {{ setStyle("-fx-background-color: #333;"); }},
+                topBar, titleLbl, instructions, new Separator() {{ setStyle("-fx-background-color: #333;"); }},
                 pairTitle, pairNote, pairAddr, pairCode, pairBtn, pairStatus,
                 new Separator() {{ setStyle("-fx-background-color: #333;"); }},
                 connectTitle, connectHint, connectAddr, connectBtn, connectStatus,
@@ -971,149 +1004,315 @@ public class MainApp extends Application {
     // ========================================================================
 
     private void calculateLayout() {
-        PhoneFrame f = activeFrame;
-        double deviceAspect = actualDeviceWidth / actualDeviceHeight;
+        // Базовые размеры устройства с учётом поворота
+        double devW = landscapeMode ? actualDeviceHeight : actualDeviceWidth;
+        double devH = landscapeMode ? actualDeviceWidth : actualDeviceHeight;
+        double deviceAspect = devW / devH;
         double sc = getScreenScale();
 
-        double fitScale;
-        if (fullscreen) {
-            Rectangle2D screen = Screen.getPrimary().getVisualBounds();
-            fitScale = Math.min(screen.getWidth() / f.pngWidth, screen.getHeight() / f.pngHeight);
-        } else {
-            double desiredH = actualDeviceHeight * sc;
-            fitScale = desiredH / f.screenH;
-            if (f.screenW * fitScale < actualDeviceWidth * sc) {
-                fitScale = (actualDeviceWidth * sc) / f.screenW;
+        if (activeFrame != null) {
+            PhoneFrame f = activeFrame;
+
+            // Геометрия рамки/экрана в НЕРАЗВЁРНУТОЙ системе координат картинки (портрет)
+            double baseFrameW = f.pngWidth;
+            double baseFrameH = f.pngHeight;
+            double baseScreenX = f.screenX;
+            double baseScreenY = f.screenY;
+            double baseScreenW = f.screenW;
+            double baseScreenH = f.screenH;
+
+            // Если мы в landscape — меняем местами оси, но считаем всё как "повёрнутый портрет"
+            boolean rotated = landscapeMode;
+            double logicalFrameW = rotated ? baseFrameH : baseFrameW;
+            double logicalFrameH = rotated ? baseFrameW : baseFrameH;
+            double logicalScreenW = rotated ? baseScreenH : baseScreenW;
+            double logicalScreenH = rotated ? baseScreenW : baseScreenH;
+
+            // Масштаб: сначала считаем "желательную" высоту экрана по scale,
+            // затем подгоняем под отверстие рамки, чтобы картинка всегда входила внутрь
+            double desiredScreenH = devH * sc;
+            double fitScale = desiredScreenH / logicalScreenH;
+            if (logicalScreenW * fitScale < devW * sc) {
+                fitScale = (devW * sc) / logicalScreenW;
             }
-        }
 
-        double frameW = f.pngWidth * fitScale;
-        double frameH = f.pngHeight * fitScale;
+            double frameW = logicalFrameW * fitScale;
+            double frameH = logicalFrameH * fitScale;
 
-        double holeX = f.screenX * fitScale;
-        double holeY = f.screenY * fitScale;
-        double holeW = f.screenW * fitScale;
-        double holeH = f.screenH * fitScale;
+            double holeW = logicalScreenW * fitScale;
+            double holeH = logicalScreenH * fitScale;
 
-        double holeAspect = holeW / holeH;
+            double holeAspect = holeW / holeH;
 
-        double targetW, targetH;
-        if (holeAspect > deviceAspect) {
+            double targetW, targetH;
+            if (holeAspect > deviceAspect) {
+                targetH = holeH;
+                targetW = targetH * deviceAspect;
+            } else {
+                targetW = holeW;
+                targetH = targetW / deviceAspect;
+            }
 
-            targetH = holeH;
-            targetW = targetH * deviceAspect;
+            // Чуть увеличиваем, чтобы избежать белых краёв из-за округления
+            double oversizeFactor = 1.01;
+            targetW *= oversizeFactor;
+            targetH *= oversizeFactor;
+
+            // Чётные размеры под scrcpy, чтобы не смазывало
+            targetW = Math.round(targetW / 2.0) * 2.0;
+            targetH = Math.round(targetH / 2.0) * 2.0;
+
+            // Центрируем "экран" ВНУТРИ рамки
+            double offsetX = (frameW - targetW) / 2.0;
+            double offsetY = (frameH - targetH) / 2.0;
+
+            frameWidth = Math.round(frameW);
+            frameHeight = Math.round(frameH);
+            innerWidth = Math.round(targetW);
+            innerHeight = Math.round(targetH);
+            innerOffsetX = Math.round(offsetX);
+            innerOffsetY = Math.round(offsetY);
         } else {
+            // Режим без рамки — ободок строго по размеру трансляции
+            double desiredH = devH * sc;
+            double desiredW = desiredH * deviceAspect;
+            desiredW = Math.round(desiredW / 2.0) * 2.0;
+            desiredH = Math.round(desiredH / 2.0) * 2.0;
 
-            targetW = holeW;
-            targetH = targetW / deviceAspect;
+            innerWidth = desiredW;
+            innerHeight = desiredH;
+
+            // Ободок по 6px со всех сторон, чтобы не было визуального зазора
+            double bezelPad = 6.0;
+            frameWidth = innerWidth + bezelPad * 2.0;
+            frameHeight = innerHeight + bezelPad * 2.0;
+            innerOffsetX = bezelPad;
+            innerOffsetY = bezelPad;
         }
-
-
-        double oversizeFactor = 1.01;
-        targetW *= oversizeFactor;
-        targetH *= oversizeFactor;
-
-        targetW = Math.round(targetW / 2.0) * 2.0;
-        targetH = Math.round(targetH / 2.0) * 2.0;
-
-        double offsetX = holeX + (holeW - targetW) / 2.0;
-        double offsetY = holeY + (holeH - targetH) / 2.0;
-
-        frameWidth = Math.round(frameW);
-        frameHeight = Math.round(frameH);
-        innerWidth = Math.round(targetW);
-        innerHeight = Math.round(targetH);
-        innerOffsetX = Math.round(offsetX);
-        innerOffsetY = Math.round(offsetY);
 
         log("Layout: " + (int) frameWidth + "x" + (int) frameHeight +
                 " inner=" + (int) innerWidth + "x" + (int) innerHeight +
                 " scale=" + SCALE_NAMES[scaleIndex] +
-                " oversize=" + oversizeFactor);
+                " landscape=" + landscapeMode +
+                " frame=" + (activeFrame != null ? activeFrame.id : "none"));
     }
-
 
 
     private void buildUI() {
         calculateLayout();
-        PhoneFrame f = activeFrame;
-        double fitScale = frameWidth / f.pngWidth;
-
-        Image frameImage = new Image(getClass().getResourceAsStream(f.pngResource));
-        ImageView frameView = new ImageView(frameImage);
-        frameView.setFitWidth(frameWidth);
-        frameView.setFitHeight(frameHeight);
-        frameView.setPreserveRatio(false);
-        frameView.setSmooth(true);
-        frameView.setMouseTransparent(true);
-
-        double holePxX = Math.round(f.screenX * fitScale);
-        double holePxY = Math.round(f.screenY * fitScale);
-        double holePxW = Math.round(f.screenW * fitScale);
-        double holePxH = Math.round(f.screenH * fitScale);
-        double cornerR = f.cornerRadius * fitScale;
-
-        Rectangle fullRect = new Rectangle(frameWidth, frameHeight);
-        Rectangle holeRect = new Rectangle(holePxX, holePxY, holePxW, holePxH);
-        holeRect.setArcWidth(cornerR * 2);
-        holeRect.setArcHeight(cornerR * 2);
-        frameView.setClip(Shape.subtract(fullRect, holeRect));
-
-        Pane dragPane = new Pane();
-        dragPane.setPrefSize(frameWidth, frameHeight);
-        dragPane.setMaxSize(frameWidth, frameHeight);
-        dragPane.setStyle("-fx-background-color: transparent;");
-        Rectangle dragFull = new Rectangle(frameWidth, frameHeight);
-        Rectangle dragHole = new Rectangle(holePxX, holePxY, holePxW, holePxH);
-        dragHole.setArcWidth(cornerR * 2);
-        dragHole.setArcHeight(cornerR * 2);
-        dragPane.setClip(Shape.subtract(dragFull, dragHole));
-
-        dragPane.setOnMousePressed(ev -> { mouseXOffset = ev.getScreenX() - primaryStage.getX(); mouseYOffset = ev.getScreenY() - primaryStage.getY(); });
-        dragPane.setOnMouseDragged(ev -> { primaryStage.setX(ev.getScreenX() - mouseXOffset); primaryStage.setY(ev.getScreenY() - mouseYOffset); });
 
         StackPane phoneStack = new StackPane();
         phoneStack.setStyle("-fx-background-color: transparent;");
-        phoneStack.getChildren().addAll(frameView, dragPane);
 
-        if (!settingsOnSidebar) {
-            double baseBtn = 24;
-            double baseFont = 14;
-            double btnSizeD = baseBtn * fitScale;
-            double fontSizeD = baseFont * fitScale;
+        if (activeFrame != null) {
+            PhoneFrame f = activeFrame;
+            double fitScale;
+            if (landscapeMode) {
+                fitScale = frameWidth / f.pngHeight;
+            } else {
+                fitScale = frameWidth / f.pngWidth;
+            }
 
-            int btnSize = (int) Math.round(btnSizeD);
-            int fontSize = (int) Math.round(fontSizeD);
-            if (btnSize < 20) btnSize = 20;
-            if (btnSize > 36) btnSize = 36;
-            if (fontSize < 12) fontSize = 12;
-            if (fontSize > 20) fontSize = 20;
+            Image frameImage = new Image(getClass().getResourceAsStream(f.pngResource));
+            ImageView frameView = new ImageView(frameImage);
 
-            Button menuButton = new Button("⚙");
-            String mbs = String.format(
-                    "-fx-background-color: transparent; -fx-text-fill: rgba(255,255,255,0.7);" +
-                            "-fx-font-size: %dpx; -fx-min-width: %d; -fx-min-height: %d;" +
-                            "-fx-max-width: %d; -fx-max-height: %d; -fx-cursor: hand; -fx-padding: 0;",
-                    fontSize, btnSize, btnSize, btnSize, btnSize);
-            String mbh = mbs.replace("0.7", "1.0");
-            menuButton.setStyle(mbs);
-            menuButton.setOnMouseEntered(e -> menuButton.setStyle(mbh));
-            menuButton.setOnMouseExited(e -> menuButton.setStyle(mbs));
-            menuButton.setOnAction(e -> showSettings());
-            phoneStack.getChildren().add(menuButton);
+            if (landscapeMode) {
+                frameView.setFitWidth(frameHeight);
+                frameView.setFitHeight(frameWidth);
+                frameView.setRotate(-90);
+                frameView.setPreserveRatio(false);
+                frameView.setSmooth(true);
+                frameView.setMouseTransparent(true);
 
-            double statusBarOffset = 45 * fitScale;
-            double marginTop = holePxY + statusBarOffset;
+                double fScreenX = f.screenY;
+                double fScreenY = f.pngWidth - f.screenX - f.screenW;
+                double fScreenW = f.screenH;
+                double fScreenH = f.screenW;
 
-            double rightEdgeOfHole = holePxX + holePxW;
-            double marginRight = Math.max(4 * fitScale, frameWidth - rightEdgeOfHole + 6 * fitScale);
+                double holePxX = Math.round(fScreenX * fitScale);
+                double holePxY = Math.round(fScreenY * fitScale);
+                double holePxW = Math.round(fScreenW * fitScale);
+                double holePxH = Math.round(fScreenH * fitScale);
+                double cornerR = f.cornerRadius * fitScale;
 
-            StackPane.setAlignment(menuButton, Pos.TOP_RIGHT);
-            StackPane.setMargin(menuButton, new Insets(marginTop, marginRight, 0, 0));
+                // Clip in the rotated frame's original coordinate space
+                double origFitScale = frameHeight / f.pngWidth;
+                double origW = f.pngWidth * origFitScale;
+                double origH = f.pngHeight * origFitScale;
+                double origHoleX = Math.round(f.screenX * origFitScale);
+                double origHoleY = Math.round(f.screenY * origFitScale);
+                double origHoleW = Math.round(f.screenW * origFitScale);
+                double origHoleH = Math.round(f.screenH * origFitScale);
+                double origCornerR = f.cornerRadius * origFitScale;
+
+                Rectangle fullRect = new Rectangle(origW, origH);
+                Rectangle holeRect = new Rectangle(origHoleX, origHoleY, origHoleW, origHoleH);
+                holeRect.setArcWidth(origCornerR * 2);
+                holeRect.setArcHeight(origCornerR * 2);
+                frameView.setClip(Shape.subtract(fullRect, holeRect));
+
+                Pane dragPane = new Pane();
+                dragPane.setPrefSize(frameWidth, frameHeight);
+                dragPane.setMaxSize(frameWidth, frameHeight);
+                dragPane.setStyle("-fx-background-color: transparent;");
+                Rectangle dragFull = new Rectangle(frameWidth, frameHeight);
+                Rectangle dragHole = new Rectangle(holePxX, holePxY, holePxW, holePxH);
+                dragHole.setArcWidth(cornerR * 2);
+                dragHole.setArcHeight(cornerR * 2);
+                dragPane.setClip(Shape.subtract(dragFull, dragHole));
+
+                dragPane.setOnMousePressed(ev -> { mouseXOffset = ev.getScreenX() - primaryStage.getX(); mouseYOffset = ev.getScreenY() - primaryStage.getY(); });
+                dragPane.setOnMouseDragged(ev -> { primaryStage.setX(ev.getScreenX() - mouseXOffset); primaryStage.setY(ev.getScreenY() - mouseYOffset); });
+
+                phoneStack.getChildren().addAll(frameView, dragPane);
+            } else {
+                frameView.setFitWidth(frameWidth);
+                frameView.setFitHeight(frameHeight);
+                frameView.setPreserveRatio(false);
+                frameView.setSmooth(true);
+                frameView.setMouseTransparent(true);
+
+                double holePxX = Math.round(f.screenX * fitScale);
+                double holePxY = Math.round(f.screenY * fitScale);
+                double holePxW = Math.round(f.screenW * fitScale);
+                double holePxH = Math.round(f.screenH * fitScale);
+                double cornerR = f.cornerRadius * fitScale;
+
+                Rectangle fullRect = new Rectangle(frameWidth, frameHeight);
+                Rectangle holeRect = new Rectangle(holePxX, holePxY, holePxW, holePxH);
+                holeRect.setArcWidth(cornerR * 2);
+                holeRect.setArcHeight(cornerR * 2);
+                frameView.setClip(Shape.subtract(fullRect, holeRect));
+
+                Pane dragPane = new Pane();
+                dragPane.setPrefSize(frameWidth, frameHeight);
+                dragPane.setMaxSize(frameWidth, frameHeight);
+                dragPane.setStyle("-fx-background-color: transparent;");
+                Rectangle dragFull = new Rectangle(frameWidth, frameHeight);
+                Rectangle dragHole = new Rectangle(holePxX, holePxY, holePxW, holePxH);
+                dragHole.setArcWidth(cornerR * 2);
+                dragHole.setArcHeight(cornerR * 2);
+                dragPane.setClip(Shape.subtract(dragFull, dragHole));
+
+                dragPane.setOnMousePressed(ev -> { mouseXOffset = ev.getScreenX() - primaryStage.getX(); mouseYOffset = ev.getScreenY() - primaryStage.getY(); });
+                dragPane.setOnMouseDragged(ev -> { primaryStage.setX(ev.getScreenX() - mouseXOffset); primaryStage.setY(ev.getScreenY() - mouseYOffset); });
+
+                phoneStack.getChildren().addAll(frameView, dragPane);
+            }
+
+            if (!settingsOnSidebar) {
+                double fitScaleBtn = landscapeMode ? (frameWidth / f.pngHeight) : (frameWidth / f.pngWidth);
+                double baseBtn = 24;
+                double baseFont = 14;
+                double btnSizeD = baseBtn * fitScaleBtn;
+                double fontSizeD = baseFont * fitScaleBtn;
+
+                int btnSize = (int) Math.round(btnSizeD);
+                int fontSize = (int) Math.round(fontSizeD);
+                if (btnSize < 20) btnSize = 20;
+                if (btnSize > 36) btnSize = 36;
+                if (fontSize < 12) fontSize = 12;
+                if (fontSize > 20) fontSize = 20;
+
+                Button menuButton = new Button("⚙");
+                String mbs = String.format(
+                        "-fx-background-color: transparent; -fx-text-fill: rgba(255,255,255,0.7);" +
+                                "-fx-font-size: %dpx; -fx-min-width: %d; -fx-min-height: %d;" +
+                                "-fx-max-width: %d; -fx-max-height: %d; -fx-cursor: hand; -fx-padding: 0;",
+                        fontSize, btnSize, btnSize, btnSize, btnSize);
+                String mbh = mbs.replace("0.7", "1.0");
+                menuButton.setStyle(mbs);
+                menuButton.setOnMouseEntered(e -> menuButton.setStyle(mbh));
+                menuButton.setOnMouseExited(e -> menuButton.setStyle(mbs));
+                menuButton.setOnAction(e -> showSettings());
+                phoneStack.getChildren().add(menuButton);
+
+                StackPane.setAlignment(menuButton, Pos.TOP_RIGHT);
+                StackPane.setMargin(menuButton, new Insets(innerOffsetY + 10, frameWidth - innerOffsetX - innerWidth + 10, 0, 0));
+            }
+        } else {
+            // No frame — «голый» режим.
+            // Полупрозрачный ( ~90% прозрачности ) и слегка блюреный ободок вокруг трансляции,
+            // строго под размер scrcpy-экрана (innerWidth/innerHeight).
+
+            double bezelPad = innerOffsetX; // 6px из calculateLayout()
+            double totalW = frameWidth;
+            double totalH = frameHeight;
+            double cornerOuter = 26;
+            double cornerInner = 18;
+
+            // Полупрозрачный ободок (10% непрозрачности)
+            Region bezel = new Region();
+            bezel.setPrefSize(totalW, totalH);
+            bezel.setMaxSize(totalW, totalH);
+            bezel.setMinSize(totalW, totalH);
+            bezel.setStyle(
+                    "-fx-background-color: rgba(0,0,0,0.1); " +
+                            "-fx-background-radius: " + (int) cornerOuter + ";"
+            );
+            bezel.setMouseTransparent(true);
+
+            // Лёгкий блюр по краю
+            javafx.scene.effect.GaussianBlur blur = new javafx.scene.effect.GaussianBlur(8);
+            bezel.setEffect(blur);
+
+            // Clip с дыркой по размеру трансляции
+            Rectangle outerRect = new Rectangle(totalW, totalH);
+            outerRect.setArcWidth(cornerOuter * 2);
+            outerRect.setArcHeight(cornerOuter * 2);
+
+            Rectangle holeRect = new Rectangle(bezelPad, bezelPad, innerWidth, innerHeight);
+            holeRect.setArcWidth(cornerInner * 2);
+            holeRect.setArcHeight(cornerInner * 2);
+
+            bezel.setClip(Shape.subtract(outerRect, holeRect));
+
+            // Drag-панель — прозрачная, с такой же дыркой (чтобы не ловить клики по экрану)
+            Pane dragPane = new Pane();
+            dragPane.setPrefSize(totalW, totalH);
+            dragPane.setMaxSize(totalW, totalH);
+            dragPane.setMinSize(totalW, totalH);
+            dragPane.setStyle("-fx-background-color: transparent;");
+
+            Rectangle dragOuter = new Rectangle(totalW, totalH);
+            Rectangle dragHole = new Rectangle(bezelPad, bezelPad, innerWidth, innerHeight);
+            dragHole.setArcWidth(cornerInner * 2);
+            dragHole.setArcHeight(cornerInner * 2);
+            dragPane.setClip(Shape.subtract(dragOuter, dragHole));
+
+            dragPane.setOnMousePressed(ev -> {
+                mouseXOffset = ev.getScreenX() - primaryStage.getX();
+                mouseYOffset = ev.getScreenY() - primaryStage.getY();
+            });
+            dragPane.setOnMouseDragged(ev -> {
+                primaryStage.setX(ev.getScreenX() - mouseXOffset);
+                primaryStage.setY(ev.getScreenY() - mouseYOffset);
+            });
+
+            phoneStack.getChildren().addAll(bezel, dragPane);
+
+            if (!settingsOnSidebar) {
+                Button menuButton = new Button("⚙");
+                String mbs = "-fx-background-color: transparent; -fx-text-fill: rgba(255,255,255,0.7);" +
+                        "-fx-font-size: 14px; -fx-min-width: 24; -fx-min-height: 24;" +
+                        "-fx-max-width: 24; -fx-max-height: 24; -fx-cursor: hand; -fx-padding: 0;";
+                String mbh = mbs.replace("0.7", "1.0");
+                menuButton.setStyle(mbs);
+                menuButton.setOnMouseEntered(e -> menuButton.setStyle(mbh));
+                menuButton.setOnMouseExited(e -> menuButton.setStyle(mbs));
+                menuButton.setOnAction(e -> showSettings());
+                phoneStack.getChildren().add(menuButton);
+                StackPane.setAlignment(menuButton, Pos.TOP_RIGHT);
+                StackPane.setMargin(menuButton, new Insets(2, 2, 0, 0));
+            }
         }
 
 
-        VBox sidebar = createSidebarPanel(fitScale);
+
+        double fitScaleSidebar = activeFrame != null
+                ? (landscapeMode ? frameWidth / activeFrame.pngHeight : frameWidth / activeFrame.pngWidth)
+                : 0.45;
+        VBox sidebar = createSidebarPanel(fitScaleSidebar);
 
         HBox rootBox = new HBox(0);
         rootBox.setAlignment(Pos.CENTER);
@@ -1166,6 +1365,43 @@ public class MainApp extends Application {
             boolean addedTop = false;
             for (HwButton hb : hwButtons) {
                 if (!hb.enabled) continue;
+
+                if (hb.id.equals("rotate")) {
+                    if (addedTop) panel.getChildren().add(createThinSeparator());
+                    Button b = createSidebarBtn(hb.icon, hb.label, iconSize, btnW);
+                    b.setOnAction(ev -> {
+                        if (selectedDevice == null) return;
+                        new Thread(() -> {
+                            try {
+                                String rotStr = AdbManager.executeAdb(adbPath, selectedDevice,
+                                        "shell", "settings", "get", "system", "user_rotation");
+                                int rot = 0;
+                                try { rot = Integer.parseInt(rotStr.trim()); } catch (Exception ignored) {}
+                                int newRot = (rot == 0) ? 1 : 0;
+                                AdbManager.executeAdb(adbPath, selectedDevice, "shell", "settings", "put",
+                                        "system", "accelerometer_rotation", "0");
+                                AdbManager.executeAdb(adbPath, selectedDevice, "shell", "settings", "put",
+                                        "system", "user_rotation", String.valueOf(newRot));
+                                log("ROTATE_CMD_SENT: old=" + rot + " new=" + newRot);
+                                // После смены ориентации даём телефону чуть времени перестроиться
+                                try { Thread.sleep(500); } catch (InterruptedException ignored2) {}
+                                // Обновляем размеры и нашу локальную ориентацию
+                                updateDeviceSize();
+                                Platform.runLater(() -> {
+                                    killScrcpySync();
+                                    buildUI();
+                                    launchScrcpyWithLoading();
+                                });
+                            } catch (Exception ex) {
+                                log("SCRCPY_ROTATE_ADB_ERROR: " + ex.getMessage());
+                            }
+                        }).start();
+                    });
+                    panel.getChildren().add(b);
+                    addedTop = true;
+                    continue;
+                }
+
                 if (hb.id.equals("back") && addedTop) panel.getChildren().add(createThinSeparator());
 
                 Button b = createSidebarBtn(hb.icon, hb.label, iconSize, btnW);
@@ -1284,10 +1520,19 @@ public class MainApp extends Application {
 
     private void applyScrcpyRoundedCorners() {
         if (scrcpyHwnd == null) return;
-        double fitScale = frameWidth / activeFrame.pngWidth;
-        int cornerPx = (int) (activeFrame.cornerRadius * fitScale);
         int w = (int) innerWidth, h = (int) innerHeight;
         if (w <= 0 || h <= 0) return;
+
+        int cornerPx = 0;
+        if (activeFrame != null) {
+            double fitScale = landscapeMode
+                    ? frameWidth / activeFrame.pngHeight
+                    : frameWidth / activeFrame.pngWidth;
+            cornerPx = (int) (activeFrame.cornerRadius * fitScale);
+        } else {
+            cornerPx = 12; // small rounding for frameless mode
+        }
+
         WinDef.HRGN hrgn = GDI32.INSTANCE.CreateRoundRectRgn(0, 0, w + 1, h + 1, cornerPx * 2, cornerPx * 2);
         if (hrgn != null) { User32.INSTANCE.SetWindowRgn(scrcpyHwnd, hrgn, true); scrcpyRegionSet = true; }
     }
@@ -1337,14 +1582,43 @@ public class MainApp extends Application {
         if (sizeStr != null && sizeStr.contains("Physical size:")) {
             String[] parts = sizeStr.split("Physical size:")[1].trim().split("x");
             try {
-                actualDeviceWidth = Double.parseDouble(parts[0].trim());
-                actualDeviceHeight = Double.parseDouble(parts[1].trim());
+                double w = Double.parseDouble(parts[0].trim());
+                double h = Double.parseDouble(parts[1].trim());
+                actualDeviceWidth = w;
+                actualDeviceHeight = h;
                 log("Device size: " + (int)actualDeviceWidth + "x" + (int)actualDeviceHeight);
-                return;
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+                log("WM_SIZE_PARSE_ERROR: " + ignored.getMessage());
+            }
+        } else {
+            log("Using default size: " + (int)actualDeviceWidth + "x" + (int)actualDeviceHeight);
         }
-        log("Using default size: " + (int)actualDeviceWidth + "x" + (int)actualDeviceHeight);
+
+        // Дополнительно читаем ориентацию устройства и синхронизируем landscapeMode
+        try {
+            String rotStr = AdbManager.executeAdb(adbPath, selectedDevice,
+                    "shell", "settings", "get", "system", "user_rotation");
+            String accelStr = AdbManager.executeAdb(adbPath, selectedDevice,
+                    "shell", "settings", "get", "system", "accelerometer_rotation");
+            log("ADB user_rotation=" + rotStr + " accel_rotation=" + accelStr);
+            int rot = -1;
+            try {
+                rot = Integer.parseInt(rotStr.trim());
+            } catch (Exception ignored) {}
+            boolean accelOn = "1".equals(accelStr != null ? accelStr.trim() : "");
+            // Если авто‑поворот выключен — считаем ориентацию по user_rotation.
+            // 0 = портрет, 1 = landscape.
+            if (!accelOn && (rot == 0 || rot == 1)) {
+                landscapeMode = (rot == 1);
+                log("SYNC_ORIENTATION_FROM_DEVICE: landscapeMode=" + landscapeMode);
+            } else {
+                log("SYNC_ORIENTATION_SKIPPED: accelOn=" + accelOn + " rot=" + rot);
+            }
+        } catch (Exception ex) {
+            log("SYNC_ORIENTATION_ERROR: " + ex.getMessage());
+        }
     }
+
 
     // ========================================================================
     // Settings
@@ -1475,6 +1749,45 @@ public class MainApp extends Application {
             restartHint.setText("⟳ Звук применится после перезапуска");
         });
 
+        // --- Frame settings ---
+        CheckBox frameCb = createDarkCheckbox("Показывать рамку телефона", frameEnabled);
+        frameCb.selectedProperty().addListener((obs, old, val) -> {
+            restartHint.setText("⟳ Рамка применится после перезапуска");
+        });
+
+        Label frameLabel = new Label("Рамка:");
+        frameLabel.setTextFill(Color.web(TEXT_SECONDARY));
+        frameLabel.setFont(Font.font("Segoe UI", 12));
+        ComboBox<String> frameCombo = new ComboBox<>();
+        for (PhoneFrame pf : ALL_FRAMES) {
+            frameCombo.getItems().add(pf.displayName);
+        }
+        // Select current
+        PhoneFrame currentFrame = getFrameById(selectedFrameId);
+        if (currentFrame != null) {
+            frameCombo.setValue(currentFrame.displayName);
+        } else if (!ALL_FRAMES.isEmpty()) {
+            frameCombo.setValue(ALL_FRAMES.get(0).displayName);
+        }
+        frameCombo.setStyle("-fx-background-color: #2a2a4a;");
+        frameCombo.setButtonCell(new ListCell<>() {
+            @Override protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty); setText(empty ? null : item);
+                setTextFill(Color.WHITE); setStyle("-fx-background-color: #2a2a4a;");
+            }
+        });
+        frameCombo.setCellFactory(lv -> new ListCell<>() {
+            @Override protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty); setText(empty ? null : item);
+                setTextFill(Color.WHITE); setStyle("-fx-background-color: #2a2a4a;");
+            }
+        });
+        frameCombo.setMaxWidth(350);
+        frameCombo.disableProperty().bind(frameCb.selectedProperty().not());
+
+        HBox frameRow = new HBox(8, frameLabel, frameCombo);
+        frameRow.setAlignment(Pos.CENTER_LEFT);
+
         Button customizeBtns = createSettingsBtn("🔧 Настроить кнопки...");
         customizeBtns.setOnAction(e -> showButtonCustomizer());
 
@@ -1500,6 +1813,17 @@ public class MainApp extends Application {
             showHwButtons = btnCb.isSelected();
             stayAwake = awakeCb.isSelected();
             settingsOnSidebar = sidebarSettingsCb.isSelected();
+            frameEnabled = frameCb.isSelected();
+            // Resolve selected frame id from combo
+            String selectedFrameName = frameCombo.getValue();
+            if (selectedFrameName != null) {
+                for (PhoneFrame pf : ALL_FRAMES) {
+                    if (pf.displayName.equals(selectedFrameName)) {
+                        selectedFrameId = pf.id;
+                        break;
+                    }
+                }
+            }
             scaleIndex = (int) Math.round(scaleSlider.getValue());
             scrcpyPath = scrcpyField.getText().trim();
             adbPath = adbField.getText().trim();
@@ -1509,6 +1833,7 @@ public class MainApp extends Application {
 
             if (selectedDevice != null) {
                 killScrcpySync();
+                // НЕ сбрасываем landscapeMode — читаем актуальную ориентацию с устройства
                 updateDeviceSize();
                 activeFrame = findFrameForDevice();
                 if (stayAwake) {
@@ -1520,12 +1845,23 @@ public class MainApp extends Application {
             }
         });
 
+
         Button closeBtn = createWelcomeButton("Закрыть без перезапуска", "#2a2a4a");
         closeBtn.setMinWidth(350);
         closeBtn.setOnAction(e -> {
             showHwButtons = btnCb.isSelected();
             settingsOnSidebar = sidebarSettingsCb.isSelected();
             soundEnabled = soundCb.isSelected();
+            frameEnabled = frameCb.isSelected();
+            String selectedFrameName = frameCombo.getValue();
+            if (selectedFrameName != null) {
+                for (PhoneFrame pf : ALL_FRAMES) {
+                    if (pf.displayName.equals(selectedFrameName)) {
+                        selectedFrameId = pf.id;
+                        break;
+                    }
+                }
+            }
             scaleIndex = (int) Math.round(scaleSlider.getValue());
             scrcpyPath = scrcpyField.getText().trim();
             adbPath = adbField.getText().trim();
@@ -1542,7 +1878,9 @@ public class MainApp extends Application {
                 devLabel, devRow,
                 new Separator() {{ setStyle("-fx-background-color: #333;"); }},
                 scaleLabel, scaleSlider,
-                topCb, awakeCb, soundCb, btnCb, sidebarSettingsCb, customizeBtns,
+                topCb, awakeCb, soundCb, btnCb, sidebarSettingsCb,
+                frameCb, frameRow,
+                customizeBtns,
                 restartHint,
                 new Separator() {{ setStyle("-fx-background-color: #333;"); }},
                 pathLabel, scrcpyField, adbField,
@@ -1669,7 +2007,13 @@ public class MainApp extends Application {
             HBox row = new HBox(8);
             row.setAlignment(Pos.CENTER_LEFT);
 
-            CheckBox cb = createDarkCheckbox(hb.icon + "  " + hb.label + "  (keycode " + hb.keyCode + ")", hb.enabled);
+            String label;
+            if (hb.id.equals("rotate")) {
+                label = hb.icon + "  " + hb.label;
+            } else {
+                label = hb.icon + "  " + hb.label + "  (keycode " + hb.keyCode + ")";
+            }
+            CheckBox cb = createDarkCheckbox(label, hb.enabled);
             cb.selectedProperty().addListener((obs, old, val) -> hb.enabled = val);
             row.getChildren().add(cb);
 
@@ -1706,13 +2050,59 @@ public class MainApp extends Application {
     }
 
     private void handleClose(WindowEvent event) {
-        if (devicePollTimeline != null) devicePollTimeline.stop();
-        if (deviceWatchThread != null) deviceWatchThread.interrupt();
-        if (syncTimer != null) syncTimer.stop();
-        if (scrcpyProcess != null) scrcpyProcess.destroyForcibly();
-        if (stayAwake && selectedDevice != null) {
-            AdbManager.executeAdb(adbPath, selectedDevice, "shell", "svc", "power", "stayon", "false");
+        log("APP_EXIT: handleClose invoked, cleaning up...");
+
+        if (devicePollTimeline != null) {
+            devicePollTimeline.stop();
+            devicePollTimeline = null;
         }
+        if (deviceWatchThread != null) {
+            deviceWatchThread.interrupt();
+            deviceWatchThread = null;
+        }
+        if (syncTimer != null) {
+            syncTimer.stop();
+            syncTimer = null;
+        }
+
+        if (scrcpyProcess != null && scrcpyProcess.isAlive()) {
+            try {
+                log("APP_EXIT: destroying scrcpy process pid=" + scrcpyProcess.pid());
+                scrcpyProcess.destroy();
+                if (!scrcpyProcess.waitFor(1500, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    log("APP_EXIT: scrcpy did not exit, destroying forcibly");
+                    scrcpyProcess.destroyForcibly();
+                    scrcpyProcess.waitFor(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
+                }
+            } catch (Exception ex) {
+                log("APP_EXIT_SCRCPY_KILL_ERROR: " + ex.getMessage());
+            }
+        }
+
+        WinDef.HWND leftover = User32.INSTANCE.FindWindow(null, SCRCPY_TITLE);
+        if (leftover != null) {
+            log("APP_EXIT: sending WM_CLOSE to scrcpy hwnd=" + leftover);
+            User32.INSTANCE.PostMessage(leftover, WinUser.WM_CLOSE, null, null);
+        }
+
+        if (stayAwake && selectedDevice != null) {
+            try {
+                log("APP_EXIT: resetting stay-awake on device " + selectedDevice);
+                AdbManager.executeAdb(adbPath, selectedDevice, "shell", "svc", "power", "stayon", "false");
+            } catch (Exception ex) {
+                log("APP_EXIT_STAY_AWAKE_RESET_ERROR: " + ex.getMessage());
+            }
+        }
+
+        try {
+            savePrefs();
+        } catch (Exception ex) {
+            log("APP_EXIT_SAVE_PREFS_ERROR: " + ex.getMessage());
+        }
+
+        log("APP_EXIT: calling Platform.exit() and System.exit(0)");
+        Platform.exit();
+        System.exit(0);
     }
 
     public static void main(String[] args) {
